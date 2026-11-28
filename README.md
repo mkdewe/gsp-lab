@@ -1,126 +1,189 @@
-# GSP-Lab Project: Biomolecular Structure Validation
+# GSP: global/local quality scores of 3D structures of biological molecules within the context of the reference structure
 
-The GSP-Lab project utilizes the Geometric Spherical Precision (GSP) tool to evaluate the structural validity of proteins, RNA, and DNA by comparing them against reference structures. The primary goals are to validate molecular models and compare GSP metrics with traditional structural quality measures, such as RMSD, TM-Score, lDDT, and Interaction Network Fidelity (INF_all).
+The proposed tool (Geometric Spherical Precision) allows users to compute two measures, describing the accuracy of 3D predictions within the context of the native structure from both global and local perspectives, represented by the following equations:
 
-> **Note:** The GSP tool is a fork of Prof. Maciej Antczak's original implementation: [github.com/mantczak/gsp](https://github.com/mantczak/gsp)
+![scores](src/gsp/doc/score-equations.png)
 
----
+It supports 3D structures of nucleic acids, proteins, and their complexes. Tertiary structures can be introduced in both PDB and PDBx/mmCIF formats. The resultant scores are normalized in the range <0.0; 100.0>. The higher the score the better quality (i.e., the higher compatibility to the native).
 
-## Folder Structure
-
-```
-gsp-lab/
-├── src/                    # Source code
-│   ├── gsp/                # Core GSP tool (submodule)
-│   ├── refine-tools/       # Structure refinement utilities
-│   └── utils/              # Data processing utilities
-│
-├── data/                   # Data collections
-│   └── finished/           # Finalized structural data for analysis
-│
-├── results/                # Computational results
-│   ├── correlations/       # Correlation analysis (Spearman, Kendall tau)
-│   ├── gsp/                # GSP calculation outputs (gGSP, rGSP, details)
-│   ├── lddt/               # Local Distance Difference Test reports
-│   ├── inf_all/            # Interaction Network Fidelity metrics
-│   └── other-metrics/      # Additional benchmarks (RMSD, TM-Score)
-│
-├── .vscode/                # IDE configuration
-├── gsp_compute.py          # Main computational script
-├── gsp_correlation.py      # Correlation analysis and plot generation script
-├── requirements.txt        # Python dependencies
-├── .gitignore              # Ignored files
-├── .gitmodules             # Submodule configuration
-└── README.md               # This file
-```
-
----
+> The core implementation ([`src/gsp/compute.py`](src/gsp/compute.py)) is based on Prof. Maciej Antczak's original tool: [github.com/mantczak/gsp](https://github.com/mantczak/gsp).
 
 ## Installation
 
-Clone the repository with submodules:
+The installation of the tool is straightforward and can be easily accomplished with the following ways:
+
+### With Conda via creating a custom environment
+
+**First Conda must be installed:** [official Conda installation guide](https://docs.conda.io/projects/conda/en/latest/user-guide/install/index.html).
+
+After successful installation of conda, the following commands must be executed:
 
 ```bash
-git clone --recurse-submodules https://github.com/mkdewe/gsp-lab.git
-cd gsp-lab
+conda create -n gsp-env python=3.8
+conda activate gsp-env
+pip install -r src/gsp/requirements.txt
 ```
 
-Then create and activate a conda environment (Python 3.8 recommended):
+### Without Conda
 
 ```bash
-conda create -n gsp-lab-env python=3.8
-conda activate gsp-lab-env
-pip install -r requirements.txt
+python3 -m pip install -r src/gsp/requirements.txt
 ```
 
----
-
-## Usage
-
-### 1. Multi-scale GSP Computation
-
-The `gsp_compute.py` script serves as a high-level wrapper for the core GSP engine. It automates the calculation of quality scores for large structural datasets (e.g., RNA-Puzzles or CASP) using parallel processing.
-
-By default, the tool performs the following:
-
-- Calculates scores for multiple RMSD thresholds: 2.0, 4.0, 5.0, and 8.0 Å.
-- Utilizes a global row-trimming strategy to ensure consistent matrix dimensions across entire puzzle sets.
-- Generates global scores (gGSP), per-residue scores (rGSP), and detailed residue-radius RMSD matrices.
+## Quick start
 
 ```bash
-# Basic execution to process standard puzzle/benchmark directories
-python gsp_compute.py
+# one model
+python run_gsp.py -t target.pdb -m model.pdb -o results
+
+# a folder of models, or a comma-separated list of models
+python run_gsp.py -t target.cif -m models/ -o results
+python run_gsp.py -t target.pdb -m m1.pdb,m2.pdb -o results -d 2,4,5,8 -j 4
 ```
 
-### 2. Statistical and Correlation Analysis
-
-The `gsp_correlation.py` script evaluates the relationship between GSP and established metrics like RMSD, TM-score, INF_all, and lDDT. It automatically handles metric orientations (where higher is better for GSP, lDDT, and INF, but lower is better for RMSD).
-
-Key features:
-
-- **Interactive Selection:** Allows the user to select specific targets or process "all" available data via a command-line menu.
-- **Data Integration:** Automatically merges gGSP results with global lDDT reports and other benchmark CSV files.
-- **Comprehensive Reporting:** Produces both simple summaries and detailed reports including p-values, standard deviations, and min/max ranges for Pearson, Spearman, and Kendall correlations.
+Example on the data shipped with the repository:
 
 ```bash
-# Run interactive correlation analysis
-python gsp_correlation.py
+python run_gsp.py -t examples/RNA/R1107_D_1292119758_model-annotate_P1human.pdb \
+                  -m examples/RNA/models -o results
 ```
 
----
+### Options
+
+```
+ -t, --target <arg>          reference structure (PDB or PDBx/mmCIF file).
+ -m, --models <arg>          3D model file, directory with models, or a comma-separated
+                             list of model files.
+ -o, --output <arg>          output root directory [default=gsp_output].
+ -a, --central_atoms <arg>   residue central atom names (separated by ',') [default="CA,C1'"].
+ -r, --sphere_radii <arg>    sphere radii considered (separated by ',')
+                             [default: as in compute.py, 2.0-40.0].
+ -d, --thresholds <arg>      RMSD-based cut-off(s) (separated by ',') [default=5.0].
+ --keep_constant_radii       do not trim trailing radii with constant per-residue RMSD.
+ --radii_tolerance <arg>     max-min difference below which a radius row is constant
+                             [default=1e-6].
+ -s, --save_structures       save all sphere substructures into independent PDB files.
+ -j, --jobs <arg>            number of models processed in parallel [default=1].
+ -q, --quiet                 suppress progress output.
+```
+
+### Trimming of constant radii
+
+For large radii the sphere around every residue covers the whole molecule, so the local RMSD becomes identical for all residues and carries no local information. By default, such trailing radii are removed before the scores are computed:
+
+- **single model** – the cut-off is determined from this model only,
+- **set of models** (directory or comma-separated list) – one common cut-off is used for the whole set: the largest radius at which the per-residue RMSD still varies in *any* model.
+
+Spheres are built on the reference structure, so the cut-off is determined mainly by the size of the target: it is the first radius at which the sphere around every residue covers the whole molecule. The set-wide rule guarantees that all models of a set are scored on the same radii. The cut-off used is stored in `gsp_run.json`. Use `--keep_constant_radii` to keep all radii.
+
+### Use from Python
+
+```python
+from run_gsp import run_gsp
+
+res = run_gsp("target.pdb", "models/", output_dir="results", thresholds=[2.0, 5.0])
+res["ggsp"]["C1'"][5.0]   # {model: gGSP}
+```
+
+## Examples
+
+All examples come from CASP15 and RNA-Puzzles.
+
+| Example | Molecule | Format | Command |
+|---|---|---|---|
+| [`examples/RNA`](examples/RNA) | RNA (CASP15 R1107) | PDB | `python run_gsp.py -t examples/RNA/R1107_D_1292119758_model-annotate_P1human.pdb -m examples/RNA/models` |
+| [`examples/protein`](examples/protein) | protein (CASP15 T1104) | PDB | `python run_gsp.py -t examples/protein/T1104-D1.pdb -m examples/protein/models -a CA -d 2.0` |
+| [`examples/RNAP`](examples/RNAP) | RNA–protein complex (CASP15 R1190, PDB 7YR6) | PDB | `python run_gsp.py -t examples/RNAP/7yr6.pdb -m examples/RNAP/models` |
+| [`examples/mmCIF`](examples/mmCIF) | RNA–protein complex (as above) | PDBx/mmCIF | `python run_gsp.py -t examples/mmCIF/7yr6.cif -m examples/mmCIF/models` |
+| [`examples/trimming/CR1117`](examples/trimming/CR1117) | small RNA (CASP15 R1117), 5 models | PDB | `python run_gsp.py -t examples/trimming/CR1117/CR1117.pdb -m examples/trimming/CR1117/models` |
+| [`examples/trimming/PZ21`](examples/trimming/PZ21) | RNA (RNA-Puzzles 21), 3 models | PDB | `python run_gsp.py -t examples/trimming/PZ21/PZ21.pdb -m examples/trimming/PZ21/models` |
+
+The mmCIF example gives the same scores as its PDB counterpart (C1': 26.192 and 22.878).
+
+The two `trimming` targets differ in size, so their cut-offs differ: for PZ21 only the 40 Å radius is removed (cut-off 38 Å), for the smaller CR1117 both 38 and 40 Å are removed (cut-off 36 Å). Effect on gGSP (C1', 5 Å) for CR1117:
+
+| Model | gGSP (trimmed, default) | gGSP (`--keep_constant_radii`) |
+|---|---|---|
+| CR1117_TS232_1 | 100.000 | 100.000 |
+| CR1117_TS035_1 | 82.845 | 85.423 |
+| CR1117_TS235_1 | 43.365 | 36.848 |
+| CR1117_TS392_2 | 18.555 | 15.766 |
+| CR1117_TS091_2 | 3.136 | 2.664 |
 
 ## Output
 
-Output files are systematically organized under `results/`:
+The resultant CSV files are generated for every reference 3D structure and each 3D model considered, in the following layout:
 
-| Directory | Contents |
+```
+<output>/<target>/
+├── <target>_<atom>_gGSP.csv          global ranking of all models
+├── <target>_<atom>_rGSP.csv          per-residue neighborhood ranking of all models
+├── gsp_run.json                      parameters, trimming cut-off, per-model status
+└── <model>/
+    ├── <target>_<model>_<atom>-gGSP.csv
+    ├── <target>_<model>_<atom>-rGSP.csv
+    ├── <target>_<model>_<atom>-details.csv
+    └── compute.log
+```
+
+For each native 3D structure and residue central atom used:
+- a global ranking of 3D models considered is prepared (e.g., `R1107_D_1292119758_model-annotate_P1human_C1'_gGSP.csv`).
+- a per-residue neighborhood ranking of 3D models considered is prepared (e.g., `R1107_D_1292119758_model-annotate_P1human_C1'_rGSP.csv`).
+
+For every pair of (3D model, native 3D structure) and residue central atom used:
+- a global (whole molecule) score is stored (e.g., `R1107_D_1292119758_model-annotate_P1human_R1107TS029_1_C1'-gGSP.csv`).
+- a per-residue neighborhood scores are stored (e.g., `R1107_D_1292119758_model-annotate_P1human_R1107TS029_1_C1'-rGSP.csv`).
+- a detailed matrix based on which the aforementioned scores were computed that includes local RMSD scores computed for every pair (residue along the chain, sphere radius) considered (e.g., `R1107_D_1292119758_model-annotate_P1human_R1107TS029_1_C1'-details.csv`). Moreover, for every sphere radius and every residue along the chain independently mean and standard deviation are also computed.
+
+For thresholds other than 5.0 Å, file names are prefixed with the threshold (e.g., `2A_`, `2_5A_`).
+
+Optionally on demand of the user, all sphere substructures considered can be also saved into independent files in the PDB format (`spheres/` subdirectories).
+
+## Reference implementation
+
+This tool is a fork of Prof. Maciej Antczak's original GSP implementation: [github.com/mantczak/gsp](https://github.com/mantczak/gsp).
+
+## Citation
+
+If you use GSP, please cite:
+
+> Dziel D.A., Fidelis K., Westhof E., Antczak M., Szachniuk M. (2026)
+> GSP: a multi-scale metric for evaluation of 3D RNA structure predictions.
+> *Bioinformatics*, btag854 (advance access, published 23 November 2026).
+> https://doi.org/10.1093/bioinformatics/btag854
+
+```bibtex
+@article{10.1093/bioinformatics/btag854,
+    author = {Dziel, Dariusz Aleksander and Fidelis, Krzysztof and Westhof, Eric and Antczak, Maciej and Szachniuk, Marta},
+    title = {GSP: a multi-scale metric for evaluation of 3D RNA structure predictions},
+    journal = {Bioinformatics},
+    pages = {btag854},
+    year = {2026},
+    month = {11},
+    issn = {1367-4811},
+    doi = {10.1093/bioinformatics/btag854},
+    url = {https://doi.org/10.1093/bioinformatics/btag854},
+}
+```
+
+### Reproducing the paper
+
+The complete material used in the paper (benchmark of 4,599 models for 61 RNA-Puzzles and CASP15 targets, computed metrics and analysis scripts) is archived on Zenodo: [10.5281/zenodo.19608328](https://doi.org/10.5281/zenodo.19608328). The same snapshot is available in this repository under tag [`v1.0.0`](https://github.com/mkdewe/gsp-lab/tree/v1.0.0) and branch [`paper/bioinformatics-2026`](https://github.com/mkdewe/gsp-lab/tree/paper/bioinformatics-2026):
+
+| Path | Contents |
 |---|---|
-| `results/gsp/` | GSP scores and detailed residue-radius RMSD matrices |
-| `results/lddt/` | Superposition-free local accuracy estimates |
-| `results/inf_all/` | Fidelity of base-pair and stacking interaction recovery |
-| `results/correlations/` | Statistical analysis (Pearson, Spearman ρ, Kendall τ) and publication-ready plots |
+| [`data/finished/`](https://github.com/mkdewe/gsp-lab/tree/v1.0.0/data/finished) | Reference structures and models for all targets |
+| [`results/gsp/`](https://github.com/mkdewe/gsp-lab/tree/v1.0.0/results/gsp) | gGSP, rGSP and details matrices for every model |
+| [`results/lDDT/`](https://github.com/mkdewe/gsp-lab/tree/v1.0.0/results/lDDT), [`results/INF_all/`](https://github.com/mkdewe/gsp-lab/tree/v1.0.0/results/INF_all), [`results/other-metrics/`](https://github.com/mkdewe/gsp-lab/tree/v1.0.0/results/other-metrics) | Reference metrics (lDDT, INF_all, RMSD, TM-score) |
+| [`results/correlations/`](https://github.com/mkdewe/gsp-lab/tree/v1.0.0/results/correlations) | Correlation analysis (Pearson, Spearman, Kendall) |
+| [`gsp_compute.py`](https://github.com/mkdewe/gsp-lab/blob/v1.0.0/gsp_compute.py) | Batch GSP computation for the benchmark |
+| [`gsp_correlation.py`](https://github.com/mkdewe/gsp-lab/blob/v1.0.0/gsp_correlation.py) | Correlation analysis and plots |
+| [`src/utils/`](https://github.com/mkdewe/gsp-lab/tree/v1.0.0/src/utils) | Scripts computing reference metrics (INF via MC-Annotate, lDDT via OpenStructure, TM-score) |
 
----
+## Acknowledgements
 
-## External Metric Calculation Tools
-
-To ensure a consistent and comprehensive comparison across the entire dataset, supplementary calculations for targets with missing metrics were performed using the following specialized tools:
-
-- **Interaction Network Fidelity (INF):** Calculated using MC-Annotate for base-pairing and stacking interaction extraction.
-- **Local Distance Difference Test (lDDT):** Computed using the OpenStructure framework (with the `no stereochecks` option).
-- **TM-score:** Calculated using `tmtools`.
-
----
-
-## Benchmark Datasets
-
-This repository includes a finalized benchmark set of **4,599 models** across **61 targets** (tRNA excluded). The data includes:
-
-- **RNA-Puzzles:** Targets PZ1 through PZ39.
-- **CASP15-RNA:** Official blind prediction submissions.
-
----
+We thank Prof. Eric Westhof and Prof. Krzysztof Fidelis for sharing ideas and discussions.
 
 ## License
 
-MIT License © 2025
+Copyright (c) 2017 PUT Bioinformatics Group, licensed under [MIT license](http://opensource.org/licenses/mit-license.php). See [`src/gsp/LICENSE`](src/gsp/LICENSE).

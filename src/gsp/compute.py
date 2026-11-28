@@ -58,15 +58,13 @@ def floatify(s):
 
 def read_config(argv):
     try:
-        # Dodano recompute_from_csv do listy długich opcji
-        opts, args = getopt.getopt(argv,"sht:m:a:r:d:",["save_structures","help","target_path=","model_path=","central_atoms=","sphere_radii=","rmsd_threshold=","skip_constant_radii","radii_tolerance=","recompute_from_csv="])
+        opts, args = getopt.getopt(argv,"sht:m:a:r:d:",["save_structures","help","target_path=","model_path=","central_atoms=","sphere_radii=","rmsd_threshold=","skip_constant_radii","radii_tolerance="])
     except getopt.GetoptError as error:
         print('{}'.format(error))
         sys.exit(1)
     
     target_path = None
     model_path = None
-    recompute_path = None # Nowa zmienna
     central_atoms = "CA,C1'".split(',')
     sphere_radii = '2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0,14.0,15.0,16.0,17.0,18.0,19.0,20.0,22.0,24.0,26.0,28.0,30.0,32.0,34.0,36.0,38.0,40.0'.split(',')
     sphere_radii[:] = filter(float.__instancecheck__, map(floatify, sphere_radii))
@@ -79,8 +77,6 @@ def read_config(argv):
         if opt == '-h':
             print('...')
             sys.exit()
-        elif opt == "--recompute_from_csv": 
-            recompute_path = arg
         elif opt in ("-t", "--target_path"):
             target_path = arg
         elif opt in ("-m", "--model_path"):
@@ -100,14 +96,12 @@ def read_config(argv):
         elif opt == "--radii_tolerance":
             radii_tolerance = floatify(arg)
 
-    # Walidacja: jeśli nie recompute, to wymagane -t i -m
-    if not recompute_path:
-        if target_path is None or model_path is None:
-            print('Error: -t and -m are required unless --recompute_from_csv is used.')
-            sys.exit(1)
+    if target_path is None or model_path is None:
+        print('Error: -t and -m are required.')
+        sys.exit(1)
 
     threshold_list = [float(t.strip()) for t in rmsd_threshold.split(',')]
-    return target_path, model_path, central_atoms, sphere_radii, threshold_list, save_structures, skip_constant_radii, radii_tolerance, recompute_path
+    return target_path, model_path, central_atoms, sphere_radii, threshold_list, save_structures, skip_constant_radii, radii_tolerance
     
 def read_structure(path):
     try:
@@ -477,90 +471,8 @@ def process(target_path, model_path, central_atoms, sphere_radii, thresholds, sa
                 save_csv(local_summary_file, local_data)
     print('Done.')
 
-def run_recompute(csv_path, thresholds):
-    print(f'Recomputing from: {csv_path}')
-    
-    # Utworzenie folderu trimmed
-    csv_dir = os.path.dirname(csv_path)
-    base_name = os.path.basename(csv_path)
-    output_dir = os.path.join(csv_dir, 'trimmed')
-    os.makedirs(output_dir, exist_ok=True)
-
-    # Bezpieczny odczyt pliku wiersz po wierszu
-    rows = []
-    with open(csv_path, 'r', newline='') as f:
-        reader = csv.reader(f)
-        for row in reader:
-            rows.append(row)
-
-    if not rows:
-        print("Error: CSV file is empty.")
-        return
-
-    # Wyciąganie Residue IDs (pierwszy wiersz, od kolumny 1)
-    # Odfiltrowujemy puste wartości, które mogą być na końcu wiersza
-    res_ids = [x for x in rows[0][1:] if x.strip()]
-    num_residues = len(res_ids)
-    
-    # Wyciąganie danych (od wiersza 2 w górę)
-    data_rows = []
-    for i in range(2, len(rows)):
-        # Jeśli napotkamy "mean" lub "std dev" w pierwszej kolumnie, kończymy dane
-        first_col = str(rows[i][0]).strip().lower()
-        if first_col in ['mean', 'std dev', '']:
-            break
-        data_rows.append(rows[i])
-    
-    radii = [float(row[0]) for row in data_rows]
-    
-    # Wyciągamy wartości RMSD (kolumny od 1 do liczby reziduów)
-    scores_matrix = [] 
-    for row in data_rows:
-        # Konwertujemy tylko te kolumny, które odpowiadają reziduom
-        scores_matrix.append([float(x) for x in row[1:num_residues+1]])
-
-    # Przeliczanie dla każdego progu
-    for thresh in thresholds:
-        if abs(thresh - 5.0) < 1e-9: 
-            prefix = ''
-        else: 
-            prefix = f"{int(thresh)}A_" if thresh.is_integer() else f"{thresh}A_".replace('.', '_')
-        
-        # 1. gGSP
-        ggsp_val = compute_ggsp(radii, scores_matrix, thresh)
-        ggsp_filename = base_name.replace('-details.csv', '-gGSP.csv')
-        save_csv(os.path.join(output_dir, f"{prefix}{ggsp_filename}"), [['gGSP'], [str(ggsp_val)]])
-        
-        # 2. rGSP
-        rgsp_data = [['residue', 'rGSP']]
-        for res_idx in range(num_residues):
-            accept_count = 0
-            rgsp_sum = 0
-            for r_idx in range(len(radii)):
-                curr_score = scores_matrix[r_idx][res_idx]
-                if curr_score <= thresh:
-                    accept_count += 1
-                # rGSP liczymy jako średnią ważoną promieniami (zgodnie z Twoją logiką w compute_ggsp)
-                rgsp_sum += radii[r_idx] * (accept_count / (r_idx + 1))
-            
-            final_rgsp = (rgsp_sum / sum(radii)) * 100.0
-            rgsp_data.append([f'"{res_ids[res_idx]}"', str(round(final_rgsp, 3))])
-        
-        rgsp_filename = base_name.replace('-details.csv', '-rGSP.csv')
-        save_csv(os.path.join(output_dir, f"{prefix}{rgsp_filename}"), rgsp_data)
-        
-        # 3. Details (kopiujemy oryginał do folderu trimmed)
-        details_filename = f"{prefix}{base_name}"
-        save_csv(os.path.join(output_dir, details_filename), rows)
-
-    print(f'Done. Results saved in: {output_dir}')
-
 def main(argv):
-    target_path, model_path, central_atoms, sphere_radii, thresholds, save_structures, skip_constant_radii, radii_tolerance, recompute_path = read_config(argv)
-    
-    if recompute_path:
-        run_recompute(recompute_path, thresholds)
-        return # Kończymy działanie
+    target_path, model_path, central_atoms, sphere_radii, thresholds, save_structures, skip_constant_radii, radii_tolerance = read_config(argv)
     
     print('Target path: {}'.format(target_path))
     print('Model path: {}'.format(model_path))

@@ -1,0 +1,41 @@
+cff-version: 1.2.0
+message: "If you use GSP, please cite the article below."
+title: "GSP: Geometric Spherical Precision"
+type: software
+license: MIT
+repository-code: "https://github.com/mkdewe/gsp-lab"
+authors:
+  - family-names: Dziel
+    given-names: Dariusz Aleksander
+    affiliation: Poznan University of Technology
+    orcid: "https://orcid.org/0009-0005-4702-6181"
+  - family-names: Antczak
+    given-names: Maciej
+    affiliation: Poznan University of Technology
+    orcid: "https://orcid.org/0000-0002-5320-2023"
+preferred-citation:
+  type: article
+  title: "GSP: a multi-scale metric for evaluation of 3D RNA structure predictions"
+  journal: Bioinformatics
+  issn: "1367-4811"
+  year: 2026
+  month: 11
+  doi: 10.1093/bioinformatics/btag854
+  url: "https://doi.org/10.1093/bioinformatics/btag854"
+  start: btag854
+  authors:
+    - family-names: Dziel
+      given-names: Dariusz Aleksander
+      orcid: "https://orcid.org/0009-0005-4702-6181"
+    - family-names: Fidelis
+      given-names: Krzysztof
+      orcid: "https://orcid.org/0000-0002-8061-412X"
+    - family-names: Westhof
+      given-names: Eric
+      orcid: "https://orcid.org/0000-0002-6172-5422"
+    - family-names: Antczak
+      given-names: Maciej
+      orcid: "https://orcid.org/0000-0002-5320-2023"
+    - family-names: Szachniuk
+      given-names: Marta
+      orcid: "https://orcid.org/0000-0002-8724-7908"
