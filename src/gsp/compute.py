@@ -190,8 +190,9 @@ def compute_spheres(sphere_radii, target_central_atoms_df, target_df, istpdb):
     for i in range(len(target_central_atoms_df)):
         for j in range(len(target_df)):
             current_distance = dist_matrix[i][j]
-            selected_radius = sphere_radii[bisect(sphere_radii,current_distance,0,len(sphere_radii)-1)]
-            spheres[selected_radius][i].append(j)
+            radius_idx = bisect(sphere_radii,current_distance)
+            if radius_idx < len(sphere_radii):
+                spheres[sphere_radii[radius_idx]][i].append(j)
     return spheres
     
 def save_sphere(struct, ispdb, df, output_file_path):

@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 """
 Universal wrapper around the reference GSP implementation (src/gsp/compute.py).
-Adds output layout <output>/<target>/<model>/, set-wide trimming of constant radii
-and set-level summaries. See README.md for usage.
+Adds output layout <output>/<target>/<model>/, set-wide trimming of constant radii,
+set-level summaries and optional heatmaps (plot_gsp.py). See README.md for usage.
 """
 
 import argparse
@@ -15,11 +15,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 COMPUTE_SCRIPT = ROOT / "src" / "gsp" / "compute.py"
+PLOT_SCRIPT = ROOT / "plot_gsp.py"
 
 STRUCTURE_EXTS = (".pdb", ".cif")
 DEFAULT_ATOMS = ["CA", "C1'"]
@@ -212,16 +214,49 @@ def base_details_files(model_dir, thresholds):
 
 
 _compute_module = None
+_compute_module_lock = threading.Lock()
 
 
 def compute_module():
     """Import src/gsp/compute.py as a module (to reuse its scoring functions)."""
     global _compute_module
-    if _compute_module is None:
-        spec = importlib.util.spec_from_file_location("gsp_reference_compute", COMPUTE_SCRIPT)
-        _compute_module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(_compute_module)
+    with _compute_module_lock:
+        if _compute_module is None:
+            spec = importlib.util.spec_from_file_location("gsp_reference_compute", COMPUTE_SCRIPT)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _compute_module = module
     return _compute_module
+
+
+def global_rmsd(target, model):
+    """
+    Whole-molecule RMSD between target and model: all target atoms matched by atom id,
+    optimal superposition (same functions as the sphere RMSD in compute.py).
+    Returns {label: rmsd}; label is the model stem, or stem_<n> for multi-model files.
+    """
+    c = compute_module()
+    tstr = c.read_structure(str(target))
+    tnums = c.get_list_of_models(tstr)
+    if len(tnums) > 1:
+        tstr = tstr.get_model(tnums[0])
+    istpdb = isinstance(tstr, c.PandasPdb)
+    tdf = tstr.df["ATOM"]
+    t_ids = [c.get_atom_id(tdf.iloc[i], istpdb) for i in range(len(tdf))]
+    mstr = c.read_structure(str(model))
+    ismpdb = isinstance(mstr, c.PandasPdb)
+    mnums = c.get_list_of_models(mstr)
+    out = {}
+    for no in mnums:
+        mdf = mstr.get_model(no).df["ATOM"]
+        m_pos = {c.get_atom_id(mdf.iloc[i], ismpdb): i for i in range(len(mdf))}
+        pairs = [(i, m_pos[a]) for i, a in enumerate(t_ids) if a in m_pos]
+        if not pairs:
+            continue
+        rmsd = c.compute_rmsd(tdf.iloc[[a for a, _ in pairs]], mdf.iloc[[b for _, b in pairs]],
+                              istpdb, ismpdb)
+        out[stem(model) if len(mnums) == 1 else f"{stem(model)}_{no}"] = float(rmsd)
+    return out
 
 
 def rgsp_scores(radii, scores, thresh):
@@ -329,7 +364,7 @@ def write_summaries(target_stem, target_dir, model_dirs, atoms, thresholds):
 # --------------------------------------------------------------------------- #
 def run_gsp(target, models, output_dir="gsp_output", central_atoms=None, sphere_radii=None,
             thresholds=None, keep_constant_radii=False, radii_tolerance=DEFAULT_TOLERANCE,
-            save_structures=False, jobs=1, verbose=True):
+            save_structures=False, jobs=1, plots=False, verbose=True):
     """Compute GSP for one target and one or more models (file, dir, comma list or list)."""
     log = print if verbose else (lambda *a, **k: None)
     target = Path(target).resolve()
@@ -352,6 +387,11 @@ def run_gsp(target, models, output_dir="gsp_output", central_atoms=None, sphere_
     def _one(m):
         r = compute_model(target, m, model_dirs[stem(m)], target_dir, atoms, radii,
                           thresholds, save_structures)
+        if r["ok"]:
+            try:
+                r["global_rmsd"] = global_rmsd(target, m)
+            except Exception as e:  # global RMSD is informative only
+                log(f"  [WARN] {r['model']}: global RMSD not computed ({e})")
         log(f"  [{'OK' if r['ok'] else 'FAIL'}] {r['model']}" +
             ("" if r["ok"] else f" - {r['error'][0]}"))
         return r
@@ -390,6 +430,9 @@ def run_gsp(target, models, output_dir="gsp_output", central_atoms=None, sphere_
     # 3. Summaries --------------------------------------------------------------
     ggsp = write_summaries(target.stem, target_dir,
                            {ms: model_dirs[ms] for ms in ok_models}, atoms, thresholds)
+    g_rmsd = [[label, str(v)] for s in statuses for label, v in s.get("global_rmsd", {}).items()]
+    if g_rmsd:
+        write_csv(target_dir / f"{target.stem}_global_RMSD.csv", [["model", "RMSD"]] + g_rmsd)
 
     summary = {
         "target": str(target),
@@ -405,6 +448,19 @@ def run_gsp(target, models, output_dir="gsp_output", central_atoms=None, sphere_
     }
     with open(target_dir / "gsp_run.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
+
+    # 4. Optional plots: heatmaps (separate script) -------------------------------
+    if plots and ok_models:
+        proc = subprocess.run([sys.executable, str(PLOT_SCRIPT), str(target_dir)],
+                              capture_output=True, text=True)
+        files = [l for l in proc.stdout.splitlines() if l.strip()]
+        if proc.returncode == 0:
+            log(f"  [PLOT] {len(files)} heatmap(s) written")
+        else:
+            log(f"  [PLOT] failed: {proc.stderr.strip().splitlines()[-1:] or proc.returncode}")
+        summary["plots"] = files
+        with open(target_dir / "gsp_run.json", "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
     summary["ggsp"] = ggsp
     log("Done.")
     return summary
@@ -432,6 +488,8 @@ def parse_args(argv=None):
     p.add_argument("-s", "--save_structures", action="store_true",
                    help="save sphere substructures as PDB files")
     p.add_argument("-j", "--jobs", type=int, default=1, help="parallel models (default: 1)")
+    p.add_argument("-p", "--plots", action="store_true",
+                   help="also draw heatmaps of the results (plot_gsp.py)")
     p.add_argument("-q", "--quiet", action="store_true")
     return p.parse_args(argv)
 
@@ -446,7 +504,8 @@ def main(argv=None):
             thresholds=[float(x) for x in a.thresholds.split(",")],
             keep_constant_radii=a.keep_constant_radii,
             radii_tolerance=a.radii_tolerance,
-            save_structures=a.save_structures, jobs=a.jobs, verbose=not a.quiet)
+            save_structures=a.save_structures, jobs=a.jobs, plots=a.plots,
+            verbose=not a.quiet)
     except (FileNotFoundError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
